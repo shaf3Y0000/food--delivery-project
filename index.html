@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Food Delivery Time Prediction</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #ffffff;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --brand: #2563eb;
+    --brand-dark: #1d4ed8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: linear-gradient(180deg, #0f172a 0%, #1e293b 320px, #f1f5f9 320px, #f1f5f9 100%);
+    color: var(--ink);
+    min-height: 100vh;
+    padding: 0 16px 48px;
+  }
+  header {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 40px 0 28px;
+    color: #fff;
+  }
+  header h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+  header p { margin: 0; color: #94a3b8; font-size: 15px; line-height: 1.5; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 16px;
+  }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; text-transform: none; }
+  input, select {
+    width: 100%;
+    padding: 11px 12px;
+    font-size: 15px;
+    font-family: inherit;
+    color: var(--ink);
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15); }
+  .actions { display: flex; gap: 12px; margin-top: 22px; flex-wrap: wrap; }
+  button {
+    flex: 1 1 200px;
+    padding: 14px 20px;
+    font-size: 16px;
+    font-weight: 600;
+    font-family: inherit;
+    color: #fff;
+    background: var(--brand);
+    border: 0;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+  button:hover { background: var(--brand-dark); }
+  button:disabled { opacity: 0.6; cursor: default; }
+  button.ghost {
+    flex: 0 1 auto;
+    color: var(--brand);
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+  }
+  button.ghost:hover { background: #dbeafe; }
+  .result {
+    margin-top: 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+    display: none;
+  }
+  .result.show { display: block; }
+  .result .num { font-size: 44px; font-weight: 700; letter-spacing: -0.03em; color: var(--brand); line-height: 1.1; }
+  .result .unit { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .result .hint { font-size: 15px; color: var(--ink); margin-top: 10px; }
+  .note { margin-top: 16px; font-size: 13px; color: var(--muted); min-height: 18px; }
+  .meta { max-width: 880px; margin: 14px auto 0; font-size: 12px; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Food Delivery Time Prediction</h1>
+    <p>Fill in the order details and press Predict. The model runs entirely in your browser.</p>
+  </header>
+
+  <div class="card">
+    <div id="form" class="grid"></div>
+    <div class="actions">
+      <button id="sample" class="ghost" disabled>Try a sample order</button>
+      <button id="go" disabled>Predict</button>
+    </div>
+    <div id="result" class="result">
+      <div class="num" id="num">--</div>
+      <div class="unit">estimated delivery time (minutes)</div>
+      <div class="hint" id="hint"></div>
+    </div>
+    <div class="note" id="note">Loading model…</div>
+  </div>
+
+  <div class="meta" id="meta"></div>
+</div>
+
+<script>
+const LABELS = {
+  Preparation_Time_Min: 'Preparation time (min)',
+  Road_Distance_km: 'Road distance (km)',
+  Average_Speed_kmph: 'Average speed (km/h)',
+  Traffic_Level: 'Traffic level',
+  Delivery_Distance_Category: 'Delivery distance',
+  Vehicle_Type: 'Vehicle type',
+  Weather: 'Weather',
+  Pickup_Zone: 'Pickup zone'
+};
+
+const state = { model: null, lastSample: -1 };
+
+function el(tag, attrs = {}) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+
+function pretty(name) {
+  return LABELS[name] || name.replace(/_/g, ' ');
+}
+
+function buildForm(columns) {
+  const form = document.getElementById('form');
+  form.innerHTML = '';
+  for (const col of columns) {
+    const field = el('div');
+    const label = el('label');
+    label.textContent = pretty(col.name);
+    label.setAttribute('for', 'f-' + col.name);
+    field.appendChild(label);
+    let input;
+    if (col.kind === 'number') {
+      input = el('input', { type: 'number', step: 'any', id: 'f-' + col.name, 'data-col': col.name, placeholder: '0' });
+    } else {
+      input = el('select', { id: 'f-' + col.name, 'data-col': col.name });
+      for (const choice of col.choices) {
+        const opt = el('option', { value: choice });
+        opt.textContent = choice;
+        input.appendChild(opt);
+      }
+    }
+    field.appendChild(input);
+    form.appendChild(field);
+  }
+}
+
+function setRow(row) {
+  for (const [name, value] of Object.entries(row)) {
+    const input = document.querySelector('[data-col="' + name + '"]');
+    if (input) input.value = value;
+  }
+}
+
+function readRow(columns) {
+  const row = {};
+  for (const col of columns) {
+    const input = document.querySelector('[data-col="' + col.name + '"]');
+    row[col.name] = input.value;
+  }
+  return row;
+}
+
+function colName(ex, c) {
+  return typeof c === 'number' ? ex.columns[c].name : c;
+}
+
+function buildVector(ex, row) {
+  const vec = [];
+  for (const step of ex.steps) {
+    if (step.kind === 'StandardScaler') {
+      step.cols.forEach((c, i) => vec.push((Number(row[colName(ex, c)]) - step.mean[i]) / step.scale[i]));
+    } else if (step.kind === 'OrdinalEncoder') {
+      step.cols.forEach((c, i) => {
+        const j = step.cats[i].indexOf(String(row[colName(ex, c)]));
+        vec.push(j < 0 ? 0 : j);
+      });
+    } else if (step.kind === 'OneHotEncoder') {
+      step.cols.forEach((c, i) => {
+        const drop = step.drop ? step.drop[i] : -1;
+        const val = String(row[colName(ex, c)]);
+        step.cats[i].forEach((cat, j) => {
+          if (j === drop) return;
+          vec.push(val === cat ? 1 : 0);
+        });
+      });
+    } else {
+      step.cols.forEach((c) => vec.push(Number(row[colName(ex, c)])));
+    }
+  }
+  return vec;
+}
+
+function predictOne(ex, row) {
+  const x = buildVector(ex, row);
+  let sum = 0;
+  for (const t of ex.trees) {
+    let node = 0;
+    while (t.l[node] !== -1) node = x[t.f[node]] <= t.th[node] ? t.l[node] : t.r[node];
+    sum += t.v[node];
+  }
+  return sum / ex.trees.length;
+}
+
+function humanise(minutes) {
+  const total = Math.round(minutes);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return 'about ' + m + ' min';
+  if (m === 0) return 'about ' + h + ' h';
+  return 'about ' + h + ' h ' + m + ' min';
+}
+
+function runPrediction(fromSample) {
+  const ex = state.model;
+  if (!ex) return;
+  const row = readRow(ex.columns);
+  for (const col of ex.columns) {
+    if (col.kind === 'number' && row[col.name] === '') {
+      document.getElementById('note').textContent = 'Please fill in ' + pretty(col.name).toLowerCase() + '.';
+      document.getElementById('result').classList.remove('show');
+      return;
+    }
+  }
+  const value = predictOne(ex, row);
+  document.getElementById('num').textContent = value.toFixed(1);
+  document.getElementById('hint').textContent = humanise(value);
+  document.getElementById('result').classList.add('show');
+  document.getElementById('note').textContent = fromSample
+    ? 'Sample order filled. Change anything you like and press Predict again.'
+    : 'Predicted locally in your browser.';
+}
+
+function fillSample() {
+  const ex = state.model;
+  if (!ex || !ex.cases || !ex.cases.length) return;
+  let i = Math.floor(Math.random() * ex.cases.length);
+  if (ex.cases.length > 1 && i === state.lastSample) i = (i + 1) % ex.cases.length;
+  state.lastSample = i;
+  setRow(ex.cases[i].row);
+  runPrediction(true);
+}
+
+fetch('export.json')
+  .then((r) => r.json())
+  .then((ex) => {
+    state.model = ex;
+    buildForm(ex.columns);
+    document.getElementById('go').disabled = false;
+    if (ex.cases && ex.cases.length) document.getElementById('sample').disabled = false;
+    document.getElementById('note').textContent =
+      'Random Forest · ' + ex.trees.length + ' trees · trained with scikit-learn ' + ex.sklearn +
+      '. Predictions run locally; nothing is uploaded.';
+    document.getElementById('meta').textContent =
+      'Random Forest Regressor (100 trees, max depth 6) · 5 pre-order features · test R² 0.902 · MAE 8.15 min';
+  })
+  .catch(() => {
+    document.getElementById('note').textContent = 'Could not load export.json next to this page.';
+  });
+
+document.getElementById('go').addEventListener('click', () => runPrediction(false));
+document.getElementById('sample').addEventListener('click', fillSample);
+</script>
+</body>
+</html>
